@@ -177,6 +177,12 @@ and not interlaced. Slicer thumbnails are; a thumbnail between 100 and 1024
 pixels wide is picked. Decoding needs a free 32 KB block of memory. If there
 is none, the picture is tried again after 20 seconds.
 
+When memory is short (on the ESP32-C3, mostly for pictures larger than one
+cell), a picture is decoded at a half, a third or a quarter of its size and
+drawn scaled up to fill the cell, so it looks softer but still shows. Such a
+picture is fetched once more after 20 seconds, in case there is room for more
+detail by then.
+
 A graph can draw up to three values of one source:
 
 ```json

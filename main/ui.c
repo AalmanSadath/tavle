@@ -726,6 +726,7 @@ static void show_image(widget_view_t *w, int slot, const char *url)
     }
     free(w->img_url);
     w->img_url = copy;
+    w->img_retried = false;
     request_image(w, slot);
 }
 
@@ -742,11 +743,24 @@ static void on_image(ui_msg_t *m)
         strcmp(w->img_url, m->image.url) != 0) {
         png_picture_free(m->image.pic);
     } else if (!m->image.pic) {
-        w->img_retry_us = esp_timer_get_time() + IMAGE_RETRY_US;
+        if (!widget_image_scale(w)) { /* keep what is shown when a retry fails */
+            w->img_retry_us = esp_timer_get_time() + IMAGE_RETRY_US;
+        }
     } else {
-        lvgl_port_lock(0);
-        widget_set_image(w, m->image.pic);
-        lvgl_port_unlock();
+        int shown = widget_image_scale(w);
+        if (shown && shown <= m->image.pic->scale) {
+            png_picture_free(m->image.pic); /* the retry is no sharper */
+        } else {
+            lvgl_port_lock(0);
+            widget_set_image(w, m->image.pic);
+            lvgl_port_unlock();
+        }
+        /* Decoded smaller for lack of memory (often right after boot): try
+         * once more later, when there may be room for more detail. */
+        if (widget_image_scale(w) > 1 && !w->img_retried) {
+            w->img_retried = true;
+            w->img_retry_us = esp_timer_get_time() + IMAGE_RETRY_US;
+        }
     }
     free(m->image.url);
 }

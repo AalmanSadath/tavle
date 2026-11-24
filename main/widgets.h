@@ -24,7 +24,8 @@ typedef struct {
     /* image */
     char *img_url;            /* picture shown or being fetched */
     struct picture *img;      /* shown: pixels and one image per strip */
-    int64_t img_retry_us;     /* when to try a failed picture again, 0 = not */
+    int64_t img_retry_us;     /* when to try the picture again, 0 = not */
+    bool img_retried;         /* a reduced picture was fetched again once */
 } widget_view_t;
 
 typedef struct {
@@ -52,6 +53,9 @@ void widget_image_box(const widget_view_t *w, int *max_w, int *max_h, uint32_t *
 /* Image: shows a decoded picture (takes ownership), or with pic == NULL
  * removes the picture and shows "--". */
 void widget_set_image(widget_view_t *w, png_picture_t *pic);
+
+/* How much the shown picture is scaled up (1 = full detail), 0 = none shown. */
+int widget_image_scale(const widget_view_t *w);
 
 /* Adds a point to one line of a graph. */
 void widget_graph_push(widget_view_t *w, int series, double v);

@@ -30,6 +30,10 @@ typedef enum { REQ_FETCH, REQ_RELOAD, REQ_SETTINGS, REQ_IMAGE } fetch_req_t;
 
 #define IMAGE_JOBS_MAX  4
 #define IMAGE_MAX_BYTES (256 * 1024)
+/* The decoder's 32 KB window plus its row buffers and state. */
+#define DECODE_OVERHEAD (36 * 1024)
+/* Left free while a picture decodes, for Wi-Fi, sources and the UI. */
+#define IMAGE_RESERVE   (13 * 1024)
 #define HEAD_BUF        1024 /* Moonraker names the file twice in its headers */
 #define BOX_CACHE       8
 
@@ -485,7 +489,13 @@ static png_picture_t *download_png(const image_job_t *job, png_box_t *box, char 
         }
         *box = *use;
     }
-    png_picture_t *pic = png_decode(read_picture, &r, job->max_w, job->max_h, job->bg, use, &why);
+    /* Room for the result: what is free now, less the decoder's own blocks
+     * and a reserve for the network and the UI. A picture over it comes out
+     * smaller and is drawn scaled up, instead of failing for lack of memory. */
+    long room = (long)heap_caps_get_free_size(MALLOC_CAP_8BIT) - DECODE_OVERHEAD - IMAGE_RESERVE;
+    size_t budget = room > 1024 ? (size_t)room : 1024;
+    png_picture_t *pic = png_decode(read_picture, &r, job->max_w, job->max_h, budget, job->bg,
+                                    use, &why);
     close(r.sock);
     if (!pic) {
         if (r.too_big) {
@@ -519,8 +529,9 @@ static void do_images(void)
         png_box_t box = {0};
         png_picture_t *pic = download_png(&job, &box, err, sizeof(err));
         if (pic) {
-            ESP_LOGI(TAG, "image %dx%d, crop %d,%d-%d,%d, in %lld ms, free heap %u", pic->w,
-                     pic->h, box.x0, box.y0, box.x1, box.y1, (esp_timer_get_time() - t0) / 1000,
+            ESP_LOGI(TAG, "image %dx%d (shown x%d), crop %d,%d-%d,%d, in %lld ms, free heap %u",
+                     pic->w, pic->h, pic->scale, box.x0, box.y0, box.x1, box.y1,
+                     (esp_timer_get_time() - t0) / 1000,
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
         } else {
             ESP_LOGW(TAG, "image %s (%dx%d): %s, free heap %u, largest block %u", job.url,
@@ -528,7 +539,7 @@ static void do_images(void)
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         }
-        ui_image_ready(job.gen, job.slot, job.url, pic); /* takes url and pic */
+            ui_image_ready(job.gen, job.slot, job.url, pic); /* takes url and pic */
     }
 }
 

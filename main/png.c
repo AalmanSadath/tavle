@@ -10,7 +10,7 @@
 
 #define MAX_SIDE    1024
 #define WINDOW      32768
-#define STRIP_BYTES 4096 /* result pieces small enough for a split heap */
+#define STRIP_BYTES 2048 /* result pieces small enough for a split heap */
 #define IN_BUF      512
 
 enum { C_GREY = 0, C_RGB = 2, C_PALETTE = 3, C_GREY_ALPHA = 4, C_RGBA = 6 };
@@ -37,6 +37,7 @@ typedef struct {
 
     /* image */
     int max_w, max_h;
+    size_t max_bytes; /* 0: no limit */
     uint8_t bg[3];
     uint32_t w, h;
     uint8_t ctype;
@@ -572,6 +573,40 @@ static void read_header(dec_t *d)
     }
 }
 
+/* Row accumulator and result strips for an ow x oh result; all or nothing. */
+static bool alloc_output(dec_t *d, int scale)
+{
+    png_picture_t *pic = d->pic;
+    pic->w = d->ow;
+    pic->h = d->oh;
+    pic->scale = scale;
+    pic->strip_rows = STRIP_BYTES / (d->ow * 2);
+    pic->strip_rows = pic->strip_rows < 1 ? 1 : pic->strip_rows;
+    if ((d->oh + pic->strip_rows - 1) / pic->strip_rows > PNG_MAX_STRIPS) {
+        pic->strip_rows = (d->oh + PNG_MAX_STRIPS - 1) / PNG_MAX_STRIPS;
+    }
+    int strips = (d->oh + pic->strip_rows - 1) / pic->strip_rows;
+    d->acc = calloc((size_t)d->ow * 4, sizeof(uint32_t));
+    bool ok = d->acc != NULL;
+    for (int i = 0; ok && i < strips; i++) {
+        int rows = d->oh - i * pic->strip_rows;
+        rows = rows < pic->strip_rows ? rows : pic->strip_rows;
+        pic->px[i] = malloc((size_t)d->ow * rows * sizeof(uint16_t));
+        ok = pic->px[i] != NULL;
+        pic->strips += ok;
+    }
+    if (!ok) {
+        for (int i = 0; i < pic->strips; i++) {
+            free(pic->px[i]);
+            pic->px[i] = NULL;
+        }
+        pic->strips = 0;
+        free(d->acc);
+        d->acc = NULL;
+    }
+    return ok;
+}
+
 static void setup_output(dec_t *d)
 {
     d->cur = malloc(d->line_len);
@@ -608,29 +643,25 @@ static void setup_output(dec_t *d)
         d->oh = d->oh < 1 ? 1 : d->oh;
     }
 
-    d->acc = calloc((size_t)d->ow * 4, sizeof(uint32_t));
+    /* The full size first; over the memory budget, or when the heap has no
+     * room for the strips, a half, a third or a quarter of it, to be drawn
+     * scaled up. Trying costs no extra download: nothing is decoded yet. */
     d->pic = calloc(1, sizeof(*d->pic));
-    if (!d->cur || !d->prev || !d->acc || !d->pic) {
+    if (!d->cur || !d->prev || !d->pic) {
         fail(d, "out of memory");
     }
-    png_picture_t *pic = d->pic;
-    pic->w = d->ow;
-    pic->h = d->oh;
-    pic->strip_rows = STRIP_BYTES / (d->ow * 2);
-    pic->strip_rows = pic->strip_rows < 1 ? 1 : pic->strip_rows;
-    if ((d->oh + pic->strip_rows - 1) / pic->strip_rows > PNG_MAX_STRIPS) {
-        pic->strip_rows = (d->oh + PNG_MAX_STRIPS - 1) / PNG_MAX_STRIPS;
-    }
-    int strips = (d->oh + pic->strip_rows - 1) / pic->strip_rows;
-    for (int i = 0; i < strips; i++) {
-        int rows = d->oh - i * pic->strip_rows;
-        rows = rows < pic->strip_rows ? rows : pic->strip_rows;
-        pic->px[i] = malloc((size_t)d->ow * rows * sizeof(uint16_t));
-        if (!pic->px[i]) {
-            fail(d, "out of memory");
+    int fw = d->ow, fh = d->oh;
+    for (int scale = 1; scale <= 4; scale++) {
+        d->ow = fw / scale > 0 ? fw / scale : 1;
+        d->oh = fh / scale > 0 ? fh / scale : 1;
+        if (d->max_bytes && (size_t)d->ow * d->oh * 2 > d->max_bytes) {
+            continue;
         }
-        pic->strips++;
+        if (alloc_output(d, scale)) {
+            return;
+        }
     }
+    fail(d, "out of memory");
 }
 
 /* ---- entry ------------------------------------------------------------- */
@@ -685,8 +716,8 @@ static void free_dec(dec_t *d)
     free(d);
 }
 
-png_picture_t *png_decode(png_read_fn read, void *ctx, int max_w, int max_h, uint32_t bg,
-                          const png_box_t *box, const char **error)
+png_picture_t *png_decode(png_read_fn read, void *ctx, int max_w, int max_h, size_t max_bytes,
+                          uint32_t bg, const png_box_t *box, const char **error)
 {
     if (max_w < 1 || max_h < 1) {
         *error = "out of memory";
@@ -698,6 +729,7 @@ png_picture_t *png_decode(png_read_fn read, void *ctx, int max_w, int max_h, uin
     }
     d->max_w = max_w;
     d->max_h = max_h;
+    d->max_bytes = max_bytes;
     d->bg[0] = bg >> 16;
     d->bg[1] = bg >> 8;
     d->bg[2] = bg;

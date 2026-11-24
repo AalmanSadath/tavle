@@ -10,13 +10,14 @@
  * images, not interlaced. Transparent pixels are blended onto a background
  * colour. Memory: one 32 KB block for the inflate window, the rest small. */
 
-#define PNG_MAX_STRIPS 8
+#define PNG_MAX_STRIPS 16
 
 /* A decoded picture as RGB565, row after row, cut into horizontal strips of
  * strip_rows rows (the last may have fewer) so no piece needs a large block
  * of memory. */
 typedef struct {
     int w, h;
+    int scale; /* 1 to 4: decoded this much smaller than the space it fills */
     int strip_rows;
     int strips;
     uint16_t *px[PNG_MAX_STRIPS];
@@ -33,11 +34,13 @@ typedef int (*png_read_fn)(void *ctx, uint8_t *buf, size_t len);
 
 /* Decodes the file read() delivers, or the part of it in box (NULL: all of
  * it; a box outside the picture is cut to it), scaled down (never up) to fit
- * max_w x max_h with its shape kept. bg is 0xRRGGBB. Returns NULL with a
- * reason in *error when the file is broken or unsupported or memory runs
- * out. Free the result with png_picture_free. */
-png_picture_t *png_decode(png_read_fn read, void *ctx, int max_w, int max_h, uint32_t bg,
-                          const png_box_t *box, const char **error);
+ * max_w x max_h with its shape kept. When that result would need more than
+ * max_bytes (0: no limit), or the heap has no room for it, it is decoded at
+ * a half, a third or a quarter of the size and scale says so, for the caller
+ * to draw it that much larger. bg is 0xRRGGBB. Returns NULL with a reason in *error when the file is broken or
+ * unsupported or memory runs out. Free the result with png_picture_free. */
+png_picture_t *png_decode(png_read_fn read, void *ctx, int max_w, int max_h, size_t max_bytes,
+                          uint32_t bg, const png_box_t *box, const char **error);
 
 /* Finds the smallest box holding every pixel that is not fully transparent.
  * A picture without transparency, or with nothing visible, gives the whole

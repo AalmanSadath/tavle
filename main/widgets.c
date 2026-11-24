@@ -515,6 +515,11 @@ void widget_set_image(widget_view_t *w, png_picture_t *pic)
             d->data = (const uint8_t *)pic->px[i];
             lv_obj_t *strip = lv_image_create(w->shape);
             lv_image_set_src(strip, d);
+            if (pic->scale > 1) {
+                /* decoded smaller for lack of memory: drawn scaled up to fill */
+                lv_obj_set_size(strip, pic->w * pic->scale, rows * pic->scale);
+                lv_image_set_inner_align(strip, LV_IMAGE_ALIGN_STRETCH);
+            }
             if (w->stale) {
                 lv_obj_set_style_image_opa(strip, LV_OPA_40, 0);
             }
@@ -528,6 +533,11 @@ void widget_set_image(widget_view_t *w, png_picture_t *pic)
     }
     free_image(w); /* the old one, now that nothing shows it */
     w->img = img;
+}
+
+int widget_image_scale(const widget_view_t *w)
+{
+    return w->img ? w->img->pic->scale : 0;
 }
 
 void widget_graph_push(widget_view_t *w, int series, double v)
